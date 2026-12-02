@@ -1,22 +1,12 @@
 const express = require("express");
-const nodemailer = require("nodemailer");
+const cors = require("cors");
+require("dotenv").config();
 
 const app = express();
+app.use(cors());
 app.use(express.json());
 
-const PORT = process.env.PORT || 3000;
-const WEBHOOK_SECRET = process.env.WEBHOOK_SECRET || "xevenzo_test_secret";
-const PRODUCT_DOWNLOAD_URL = process.env.PRODUCT_DOWNLOAD_URL || "https://example.com/your-private-kit-link";
-
-const deliveredOrders = new Set();
-
-const transporter = nodemailer.createTransport({
-  service: "gmail",
-  auth: {
-    user: process.env.GMAIL_USER,
-    pass: process.env.GMAIL_APP_PASS,
-  },
-});
+const PORT = process.env.PORT || 10000;
 
 app.get("/health", (req, res) => {
   res.status(200).json({ status: "alive", service: "xevenzo-auto-delivery", time: new Date().toISOString() });
@@ -25,41 +15,66 @@ app.get("/health", (req, res) => {
 app.post("/webhook/payment", async (req, res) => {
   try {
     const secret = req.headers["x-webhook-secret"];
-    if (secret !== WEBHOOK_SECRET) {
+    if (process.env.WEBHOOK_SECRET && secret !== process.env.WEBHOOK_SECRET) {
       return res.status(401).json({ error: "Unauthorized webhook" });
     }
 
-    const { orderId, customerEmail, customerName, amount } = req.body;
-    if (!orderId || !customerEmail) {
-      return res.status(400).json({ error: "orderId and customerEmail required" });
+    const { orderId = "ORD-" + Date.now(), customerName = "Friend", customerEmail, amount = 149 } = req.body;
+    if (!customerEmail) {
+      return res.status(400).json({ error: "customerEmail is required" });
     }
 
-    if (deliveredOrders.has(orderId)) {
-      return res.status(200).json({ status: "already_delivered", orderId });
+    const downloadUrl = process.env.PRODUCT_DOWNLOAD_URL || "https://google.com";
+    const gasUrl = process.env.GAS_MAIL_URL;
+    if (!gasUrl) {
+      throw new Error("GAS_MAIL_URL environment variable is not set");
     }
 
-    await transporter.sendMail({
-      from: `"Xevenzo Digital" <${process.env.GMAIL_USER}>`,
-      to: customerEmail,
-      subject: "നിങ്ങളുടെ Xevenzo AI Pro Kit റെഡിയാണ്! 🚀",
-      html: `
-        <div style="font-family:sans-serif;line-height:1.6;color:#111;">
-          <h2>നമസ്കാരം ${customerName || "Friend"},</h2>
-          <p>നിങ്ങളുടെ ഓർഡർ (ID: <b>${orderId}</b> | തുക: ₹${amount || 149}) വിജയകരമായി പൂർത്തിയായി.</p>
-          <p>താഴെ കാണുന്ന ബട്ടണിൽ ക്ലിക്ക് ചെയ്ത് നിങ്ങളുടെ <b>Malayalam AI & Productivity Pro Kit</b> ഇപ്പോൾ തന്നെ ആക്സസ് ചെയ്യാം:</p>
-          <p><a href="${PRODUCT_DOWNLOAD_URL}" style="background:#0284c7;color:#fff;padding:12px 20px;text-decoration:none;border-radius:8px;display:inline-block;">പ്രോഡക്റ്റ് തുറക്കൂ</a></p>
-          <p style="font-size:12px;color:#555;">ഈ മെയിൽ ഓട്ടോമാറ്റിക്കായി അയച്ചതാണ്. സംശയങ്ങൾക്ക് ഈ മെയിലിലേക്ക് മറുപടി നൽകുക.</p>
+    const htmlBody = `
+      <div style="font-family: Arial, sans-serif; max-width: 560px; margin: auto; padding: 24px; border: 1px solid #e5e7eb; border-radius: 12px;">
+        <h2 style="color: #111827;">നന്ദി ${customerName}! 🎉</h2>
+        <p style="color: #374151; font-size: 15px; line-height: 1.6;">
+          നിങ്ങളുടെ <strong>Xevenzo AI Pro Kit (₹${amount})</strong> ഓർഡർ (<code>${orderId}</code>) വിജയകരമായി പൂർത്തിയായിരിക്കുന്നു.
+        </p>
+        <div style="margin: 24px 0; text-align: center;">
+          <a href="${downloadUrl}" style="background-color: #2563eb; color: #ffffff; padding: 14px 28px; text-decoration: none; border-radius: 8px; font-weight: bold; display: inline-block;">
+            ഇപ്പോൾ ഡൗൺലോഡ് ചെയ്യുക ➔
+          </a>
         </div>
-      `,
+        <p style="color: #6b7280; font-size: 13px;">
+          ലിങ്ക് തുറക്കാൻ ബുദ്ധിമുട്ടുണ്ടെങ്കിൽ ഈ URL കോപ്പി ചെയ്ത് ബ്രൗസറിൽ തുറക്കുക:<br/>
+          <a href="${downloadUrl}">${downloadUrl}</a>
+        </p>
+        <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 20px 0;" />
+        <p style="color: #9ca3af; font-size: 12px;">Xevenzo Digital • Automated Delivery System</p>
+      </div>
+    `;
+
+    const response = await fetch(gasUrl, {
+      method: "POST",
+      redirect: "follow",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        secret: process.env.WEBHOOK_SECRET || "xevenzo_test_secret",
+        to: customerEmail,
+        subject: `നിങ്ങളുടെ Xevenzo AI Pro Kit റെഡിയാണ്! (Order #${orderId})`,
+        htmlBody,
+      }),
     });
 
-    deliveredOrders.add(orderId);
+    const result = await response.json();
+    if (!response.ok || result.error) {
+      throw new Error(result.error || `Mailer HTTP ${response.status}`);
+    }
+
     console.log(`Delivered order ${orderId} to ${customerEmail}`);
-    return res.status(200).json({ status: "delivered", orderId });
+    res.status(200).json({ status: "delivered", orderId, email: customerEmail });
   } catch (err) {
     console.error("Delivery Error:", err);
-    return res.status(500).json({ error: "Delivery failed" });
+    res.status(500).json({ error: "Delivery failed", details: err.message });
   }
 });
 
-app.listen(PORT, () => console.log(`Xevenzo backend running on port ${PORT}`));
+app.listen(PORT, () => {
+  console.log(`Xevenzo backend running on port ${PORT}`);
+});
