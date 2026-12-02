@@ -2,7 +2,7 @@ import os
 import datetime
 import requests
 
-GROQ_API_KEY = os.environ["GROQ_API_KEY"]
+GROQ_API_KEY = os.environ["GROQ_API_KEY"].strip()
 TODAY = datetime.datetime.utcnow().strftime("%Y-%m-%d")
 
 PROMPT = """
@@ -16,21 +16,48 @@ PROMPT = """
 5. Visual/B-Roll നിർദ്ദേശങ്ങൾ (ഓരോ 5 സെക്കൻഡിലും സ്ക്രീനിൽ എന്ത് കാണിക്കണം)
 """
 
+def get_active_models(headers):
+    resp = requests.get("https://api.groq.com/openai/v1/models", headers=headers, timeout=30)
+    resp.raise_for_status()
+    all_models = [
+        m["id"] for m in resp.json().get("data", [])
+        if not any(x in m["id"].lower() for x in ("whisper", "guard", "tts", "orpheus", "playai"))
+    ]
+    preferred = [
+        "meta-llama/llama-4-maverick-17b-128e-instruct",
+        "meta-llama/llama-4-scout-17b-16e-instruct",
+        "llama-3.3-70b-versatile",
+        "qwen/qwen3-32b",
+        "llama-3.1-8b-instant",
+    ]
+    ordered = [m for m in preferred if m in all_models] + [m for m in all_models if m not in preferred]
+    return ordered
+
 def main():
-    url = "https://api.groq.com/openai/v1/chat/completions"
     headers = {
         "Authorization": f"Bearer {GROQ_API_KEY}",
         "Content-Type": "application/json",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
     }
-    payload = {
-        "model": "llama-3.3-70b-versatile",
-        "messages": [{"role": "user", "content": PROMPT}],
-        "temperature": 0.8,
-    }
+    models = get_active_models(headers)
+    print("Available Groq models:", models[:5])
 
-    resp = requests.post(url, headers=headers, json=payload, timeout=30)
-    resp.raise_for_status()
-    script_text = resp.json()["choices"][0]["message"]["content"]
+    script_text = None
+    for model_id in models:
+        payload = {
+            "model": model_id,
+            "messages": [{"role": "user", "content": PROMPT}],
+            "temperature": 0.8,
+        }
+        resp = requests.post("https://api.groq.com/openai/v1/chat/completions", headers=headers, json=payload, timeout=30)
+        if resp.status_code == 200:
+            script_text = resp.json()["choices"][0]["message"]["content"]
+            print(f"Generated successfully using {model_id}")
+            break
+        print(f"Skipping {model_id}: {resp.status_code} {resp.text}")
+
+    if not script_text:
+        raise RuntimeError("No active Groq chat model succeeded.")
 
     os.makedirs("content-bot/scripts", exist_ok=True)
     filepath = f"content-bot/scripts/{TODAY}.md"
