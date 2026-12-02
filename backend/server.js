@@ -1,9 +1,14 @@
 const express = require("express");
-const cors = require("cors");
-require("dotenv").config();
+try { require("dotenv").config(); } catch (e) {}
 
 const app = express();
-app.use(cors());
+app.use((req, res, next) => {
+  res.header("Access-Control-Allow-Origin", "*");
+  res.header("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, x-webhook-secret");
+  res.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+  if (req.method === "OPTIONS") return res.sendStatus(200);
+  next();
+});
 app.use(express.json());
 
 const PORT = process.env.PORT || 10000;
